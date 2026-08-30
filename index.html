@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Speech Timer</title>
+<style>
+  :root { --bg: #101014; --panel: #1c1c22; --text: #f2f2f5; --muted: #9a9aa5; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+
+  /* ---------- Light ---------- */
+  #stage {
+    flex: 1 1 auto; min-height: 0;
+    display: flex; align-items: center; justify-content: center; gap: 4vmin;
+    padding: 2vmin; transition: background-color .3s;
+  }
+  #light {
+    width: min(52vmin, 60vw); height: min(52vmin, 60vw); border-radius: 50%;
+    background: transparent; flex: none;
+    transition: background-color .25s, box-shadow .25s;
+  }
+  /* No light at all until the first (green) time is reached */
+  #stage.dark #light { display: none; }
+  #light.green { background: #16d24a; box-shadow: 0 0 12vmin #16d24a, inset 0 0 4vmin rgba(255,255,255,.35); }
+  #light.amber { background: #ffb300; box-shadow: 0 0 12vmin #ffb300, inset 0 0 4vmin rgba(255,255,255,.35); }
+  #light.red   { background: #ff2d2d; box-shadow: 0 0 12vmin #ff2d2d, inset 0 0 4vmin rgba(255,255,255,.35); }
+  #light.red.flash { animation: flash 2s ease-in-out infinite; }
+  @keyframes flash { 0%,100% { opacity: 1; } 50% { opacity: .12; } }
+  #light.black { background: #000; box-shadow: 0 0 0 1vmin #1a1a1a inset; animation: none; }
+
+  #clockwrap { text-align: center; }
+  #clock {
+    font-variant-numeric: tabular-nums; font-weight: 700; letter-spacing: -.02em;
+    font-size: min(26vmin, 30vw); line-height: 1;
+  }
+  #phase { font-size: min(5vmin, 6vw); color: var(--muted); text-transform: uppercase; letter-spacing: .25em; margin-top: 1.5vmin; }
+  #phase.dq { color: #ff6b6b; }
+
+  /* ---------- Controls ---------- */
+  #panel {
+    flex: none; background: var(--panel); border-top: 1px solid #2a2a33;
+    padding: 6px 10px; display: flex; flex-wrap: wrap; gap: 10px 14px;
+    align-items: center; justify-content: center; font-size: 12px;
+  }
+  .times { display: flex; gap: 10px; align-items: center; }
+  .time { display: flex; align-items: center; gap: 4px; }
+  .time label { font-size: 11px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+  .time .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: 0; }
+  .dot.g { background: #16d24a; } .dot.a { background: #ffb300; } .dot.r { background: #ff2d2d; }
+  .dot.f { background: #ff2d2d; opacity: .5; } .dot.k { background: #000; border: 1px solid #666; }
+  .inputs { display: flex; align-items: center; gap: 2px; }
+  input[type=number] {
+    width: 40px; padding: 3px 2px; font-size: 13px; text-align: center;
+    background: #0d0d11; color: var(--text); border: 1px solid #3a3a45; border-radius: 4px;
+  }
+  input[type=number]::-webkit-inner-spin-button { display: none; }
+  input[type=number] { -moz-appearance: textfield; }
+  input.invalid { border-color: #ff2d2d; }
+  .inputs span { color: var(--muted); font-size: 12px; }
+  .btns { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  button {
+    padding: 5px 11px; font-size: 12px; font-weight: 600; border-radius: 6px; border: 1px solid #3a3a45;
+    background: #2a2a33; color: var(--text); cursor: pointer;
+  }
+  button:hover { background: #35353f; }
+  button.primary { background: #2f6fed; border-color: #2f6fed; }
+  button.primary:hover { background: #3b7bfa; }
+  .opt { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 3px; white-space: nowrap; }
+  #err { width: 100%; text-align: center; color: #ff6b6b; font-size: 12px; }
+  #err:empty { display: none; }
+  .hint { width: 100%; text-align: center; color: #6a6a75; font-size: 10px; }
+  body.presenting #panel { display: none; }
+  #exitHint { display: none; position: fixed; bottom: 10px; left: 0; right: 0; text-align: center; color: #55555f; font-size: 13px; }
+  body.presenting #exitHint { display: block; }
+</style>
+</head>
+<body>
+
+<div id="stage" class="dark">
+  <div id="light"></div>
+  <div id="clockwrap">
+    <div id="clock">00:00</div>
+    <div id="phase">Ready</div>
+  </div>
+</div>
+
+<div id="panel">
+  <div class="times">
+    <div class="time">
+      <label><span class="dot g"></span>Green</label>
+      <div class="inputs">
+        <input id="gm" type="number" min="0" max="599" value="5" aria-label="Green minutes">
+        <span>:</span>
+        <input id="gs" type="number" min="0" max="59" value="0" aria-label="Green seconds">
+      </div>
+    </div>
+    <div class="time">
+      <label><span class="dot a"></span>Amber</label>
+      <div class="inputs">
+        <input id="am" type="number" min="0" max="599" value="6" aria-label="Amber minutes">
+        <span>:</span>
+        <input id="as" type="number" min="0" max="59" value="0" aria-label="Amber seconds">
+      </div>
+    </div>
+    <div class="time">
+      <label><span class="dot r"></span>Red</label>
+      <div class="inputs">
+        <input id="rm" type="number" min="0" max="599" value="7" aria-label="Red minutes">
+        <span>:</span>
+        <input id="rs" type="number" min="0" max="59" value="0" aria-label="Red seconds">
+      </div>
+    </div>
+    <div class="time">
+      <label><span class="dot f"></span>Flash</label>
+      <div class="inputs">
+        <input id="fm" type="number" min="0" max="599" value="7" aria-label="Flash minutes">
+        <span>:</span>
+        <input id="fs" type="number" min="0" max="59" value="15" aria-label="Flash seconds">
+      </div>
+    </div>
+    <div class="time">
+      <label><span class="dot k"></span>Black</label>
+      <div class="inputs">
+        <input id="km" type="number" min="0" max="599" value="7" aria-label="Blackout minutes">
+        <span>:</span>
+        <input id="ks" type="number" min="0" max="59" value="30" aria-label="Blackout seconds">
+      </div>
+    </div>
+  </div>
+
+  <div class="btns">
+    <button id="startBtn" class="primary">Start</button>
+    <button id="resetBtn">Reset</button>
+    <button id="presentBtn">Present</button>
+    <button id="fsBtn">Full screen</button>
+    <label class="opt"><input type="checkbox" id="dqChk" checked> Flash / blackout</label>
+    <label class="opt"><input type="checkbox" id="beepChk"> Beep</label>
+  </div>
+
+  <div id="err"></div>
+  <div class="hint">Space = start/pause · R = reset · P = hide panel · F = full screen. Times saved in this browser.</div>
+</div>
+<div id="exitHint">Press P to show controls</div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var stage = $('stage'), light = $('light'), clock = $('clock'), phase = $('phase'), err = $('err');
+  var startBtn = $('startBtn');
+  var IDS = ['gm','gs','am','as','rm','rs','fm','fs','km','ks'];
+  var fields = IDS.map($);
+
+  var running = false, startedAt = 0, elapsedMs = 0, raf = null, lastPhase = 'none', audioCtx = null;
+
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function fmt(totalSec) {
+    var m = Math.floor(totalSec / 60), s = totalSec % 60;
+    return pad(m) + ':' + pad(s);
+  }
+  function val(el) { var n = parseInt(el.value, 10); return isNaN(n) ? 0 : n; }
+  function secsOf(mEl, sEl) { return val(mEl) * 60 + val(sEl); }
+
+  function thresholds() {
+    return {
+      green: secsOf($('gm'), $('gs')),
+      amber: secsOf($('am'), $('as')),
+      red:   secsOf($('rm'), $('rs')),
+      flash: secsOf($('fm'), $('fs')),
+      black: secsOf($('km'), $('ks'))
+    };
+  }
+
+  function validate() {
+    var t = thresholds(), msg = '';
+    fields.forEach(function (f) { f.classList.remove('invalid'); });
+    if (t.green <= 0 || t.amber <= 0 || t.red <= 0) msg = 'Green, amber and red must be greater than zero.';
+    else if (!(t.green < t.amber && t.amber < t.red)) msg = 'Times must increase: green < amber < red.';
+    else if ($('dqChk').checked && t.flash > 0 && t.flash <= t.red) msg = 'Flash time must be after the red time.';
+    else if ($('dqChk').checked && t.black > 0 && t.black <= Math.max(t.red, t.flash)) msg = 'Blackout time must be after the red and flash times.';
+    if (msg) { IDS.forEach(function (id) { $(id).classList.add('invalid'); }); }
+    err.textContent = msg;
+    return !msg;
+  }
+
+  function beep(freq) {
+    if (!$('beepChk').checked) return;
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      var o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.frequency.value = freq; o.type = 'sine';
+      g.gain.setValueAtTime(0.001, audioCtx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.25, audioCtx.currentTime + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.45);
+      o.connect(g); g.connect(audioCtx.destination);
+      o.start(); o.stop(audioCtx.currentTime + 0.5);
+    } catch (e) { /* audio unavailable */ }
+  }
+
+  function applyPhase(sec) {
+    var t = thresholds(), dq = $('dqChk').checked, p = 'none';
+    if (dq && t.black > 0 && sec >= t.black) p = 'black';
+    else if (dq && t.flash > 0 && sec >= t.flash) p = 'flash';
+    else if (sec >= t.red) p = 'red';
+    else if (sec >= t.amber) p = 'amber';
+    else if (sec >= t.green) p = 'green';
+
+    if (p === lastPhase) return;
+
+    light.className = p === 'none' ? '' : p === 'flash' ? 'red flash' : p;
+    stage.classList.toggle('dark', p === 'none');
+    phase.classList.toggle('dq', p === 'flash' || p === 'black');
+    phase.textContent =
+      p === 'none'  ? (running ? 'Speaking' : 'Ready') :
+      p === 'flash' ? 'OVER TIME' :
+      p === 'black' ? 'DISQUALIFIED' : p.toUpperCase();
+    if (p !== 'none') beep(p === 'green' ? 880 : p === 'amber' ? 660 : 440);
+    lastPhase = p;
+  }
+
+  function currentMs() { return elapsedMs + (running ? Date.now() - startedAt : 0); }
+
+  function tick() {
+    var sec = Math.floor(currentMs() / 1000);
+    clock.textContent = fmt(sec);
+    applyPhase(sec);
+    if (running) raf = requestAnimationFrame(tick);
+  }
+
+  function start() {
+    if (!validate()) return;
+    running = true; startedAt = Date.now();
+    startBtn.textContent = 'Pause';
+    fields.forEach(function (f) { f.disabled = true; });
+    if (phase.textContent === 'Ready') phase.textContent = 'Speaking';
+    tick();
+  }
+
+  function pause() {
+    if (!running) return;
+    elapsedMs += Date.now() - startedAt;
+    running = false;
+    cancelAnimationFrame(raf);
+    startBtn.textContent = 'Resume';
+  }
+
+  function reset() {
+    running = false; cancelAnimationFrame(raf);
+    elapsedMs = 0; lastPhase = 'none';
+    light.className = ''; stage.classList.add('dark'); phase.classList.remove('dq');
+    clock.textContent = '00:00'; phase.textContent = 'Ready';
+    startBtn.textContent = 'Start';
+    fields.forEach(function (f) { f.disabled = false; });
+    validate();
+  }
+
+  function toggle() { running ? pause() : start(); }
+
+  function togglePresent() { document.body.classList.toggle('presenting'); }
+
+  function toggleFullscreen() {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen();
+  }
+
+  startBtn.onclick = toggle;
+  $('resetBtn').onclick = reset;
+  $('presentBtn').onclick = togglePresent;
+  $('fsBtn').onclick = toggleFullscreen;
+
+  // Persist settings
+  var KEY = 'speech-timer-settings';
+  function save() {
+    var o = { dq: $('dqChk').checked, beep: $('beepChk').checked };
+    IDS.forEach(function (id) { o[id] = $(id).value; });
+    try { localStorage.setItem(KEY, JSON.stringify(o)); } catch (e) {}
+  }
+  function load() {
+    try {
+      var o = JSON.parse(localStorage.getItem(KEY) || 'null');
+      if (!o) return;
+      IDS.forEach(function (id) { if (o[id] != null) $(id).value = o[id]; });
+      if (o.dq != null) $('dqChk').checked = !!o.dq;
+      $('beepChk').checked = !!o.beep;
+    } catch (e) {}
+  }
+  load();
+
+  fields.concat([$('dqChk'), $('beepChk')]).forEach(function (el) {
+    el.addEventListener('change', function () { save(); validate(); });
+    el.addEventListener('input', validate);
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.target.tagName === 'INPUT' && e.target.type === 'number') return;
+    var k = e.key.toLowerCase();
+    if (e.code === 'Space') { e.preventDefault(); toggle(); }
+    else if (k === 'r') reset();
+    else if (k === 'p') togglePresent();
+    else if (k === 'f') toggleFullscreen();
+  });
+
+  validate();
+})();
+</script>
+</body>
+</html>
